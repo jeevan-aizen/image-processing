@@ -8,6 +8,15 @@ Transform noisy, poor-quality scanned documents into clear, readable images. Sol
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![PyPI version](https://badge.fury.io/py/ai-image-enhancer.svg)](https://badge.fury.io/py/ai-image-enhancer)
 
+## 🚀 Quick Navigation
+
+- [🧪 **Test Scripts**](#-test-scripts-recommended-for-new-users) - Start here for easy testing!
+- [⚡ Quick Start](#-quick-start) - Basic installation and usage
+- [⚠️ Important Notes](#-important-notes) - Color processing & visual quality info
+- [🎨 Code Examples](#-code-examples) - Programming examples
+- [🔧 Real-ESRGAN Setup](#-real-esrgan-setup) - GPU acceleration
+- [🛠️ Development](#-development) - Contributing and testing
+
 ## 🌍 Worldwide Impact
 
 **Solving Global Document Processing Challenges:**
@@ -66,6 +75,20 @@ enhancer.save_enhanced_image(enhanced_image, 'clear_document.png')
 ```
 
 **Result: ONE enhanced image that's clearly superior to the original**
+
+### 🧪 New User? Try Our Test Scripts!
+
+For the easiest way to test the library with your images:
+
+```bash
+# Navigate to comprehensive test scripts
+cd test_scripts
+python test_general_purpose.py  # Test all features
+# or
+python quick_start.py          # Minimal setup
+```
+
+See the **Test Scripts** section below for all available options.
 
 ### 🎯 Specialized Approaches
 
@@ -229,7 +252,66 @@ config = EnhancementConfig(
 )
 ```
 
-## 🎨 Examples
+## 🧪 Test Scripts (Recommended for New Users)
+
+**Get started quickly with our comprehensive test scripts!**
+
+We've created easy-to-use test scripts for different image types. Simply change the image path and run:
+
+```bash
+# Navigate to test scripts
+cd test_scripts
+
+# Test scanned documents
+python test_scanned_documents.py
+
+# Test human photos
+python test_human_photos.py
+
+# Test color images (with grayscale conversion info)
+python test_color_images.py
+
+# Test all features comprehensively
+python test_general_purpose.py
+
+# Quick start (minimal setup)
+python quick_start.py
+```
+
+### 📁 Available Test Scripts
+
+| Script | Purpose | Best For |
+|--------|---------|----------|
+| `test_scanned_documents.py` | Document enhancement | PDFs, invoices, forms |
+| `test_human_photos.py` | Portrait enhancement | Family photos, headshots |
+| `test_color_images.py` | Color image testing | Any color photos |
+| `test_general_purpose.py` | All features demo | Complete evaluation |
+| `quick_start.py` | Minimal test | First-time users |
+| `demo.py` | Interactive demo | Learning features |
+
+**Each script includes:**
+- ✅ Interactive menus
+- ✅ Multiple preset testing
+- ✅ Quality scoring and analysis
+- ✅ Detailed reporting
+- ✅ Performance benchmarks
+
+See `test_scripts/README.md` for detailed usage instructions.
+
+## ⚠️ Important Notes
+
+### Color Image Processing
+- **This library converts color images to grayscale** during processing
+- **Primary focus**: Document enhancement (PDFs, scanned documents, text)
+- **For color photo enhancement**: Use specialized photo editing tools
+- **Best results**: Scanned documents, invoices, forms, handwritten notes
+
+### Visual Quality vs. Numerical Scores
+- **Gentle presets** often look more natural visually
+- **Higher numerical scores** don't always mean better visual quality
+- **Test multiple presets** to find the best for your specific use case
+
+## 🎨 Code Examples
 
 ### Document Enhancement for OCR
 
@@ -359,7 +441,12 @@ pip install -e ".[dev]"
 ### Running Tests
 
 ```bash
+# Run unit tests
 pytest tests/
+
+# Test with your own images using our test scripts
+cd test_scripts
+python test_general_purpose.py
 ```
 
 ### Code Formatting

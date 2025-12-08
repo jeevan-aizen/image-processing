@@ -12,12 +12,13 @@ import os
 
 logger = logging.getLogger(__name__)
 
-def load_image(image_path: str) -> np.ndarray:
+def load_image(image_path: str, page_number: int = 1) -> np.ndarray:
     """
     Load image from file path, including PDF files
     
     Args:
         image_path: Path to image file or PDF
+        page_number: For PDFs, which page to load (1-based)
         
     Returns:
         Image as numpy array in RGB format
@@ -29,9 +30,9 @@ def load_image(image_path: str) -> np.ndarray:
     if image_path.lower().endswith('.pdf'):
         try:
             from pdf2image import convert_from_path
-            # Convert first page of PDF to image
-            logger.info(f"Converting PDF to image: {image_path}")
-            images = convert_from_path(image_path, first_page=1, last_page=1, dpi=300)
+            # Convert specified page of PDF to image
+            logger.info(f"Converting PDF to image: {image_path} (page {page_number})")
+            images = convert_from_path(image_path, first_page=page_number, last_page=page_number, dpi=300)
             if images:
                 # Convert PIL image to numpy array
                 pil_image = images[0]
@@ -55,6 +56,53 @@ def load_image(image_path: str) -> np.ndarray:
     except Exception as e:
         raise ValueError(f"Could not load image {image_path}: {e}")
 
+def load_pdf_pages(pdf_path: str, max_pages: int = None) -> List[np.ndarray]:
+    """
+    Load all pages from a PDF file
+    
+    Args:
+        pdf_path: Path to PDF file
+        max_pages: Maximum number of pages to load (None for all)
+        
+    Returns:
+        List of images as numpy arrays in RGB format
+    """
+    if not os.path.exists(pdf_path):
+        raise FileNotFoundError(f"PDF not found: {pdf_path}")
+    
+    if not pdf_path.lower().endswith('.pdf'):
+        raise ValueError("File is not a PDF")
+    
+    try:
+        from pdf2image import convert_from_path
+        
+        # Get total number of pages first
+        logger.info(f"Loading all pages from PDF: {pdf_path}")
+        
+        # Convert all pages
+        if max_pages:
+            images = convert_from_path(pdf_path, first_page=1, last_page=max_pages, dpi=300)
+        else:
+            images = convert_from_path(pdf_path, dpi=300)
+        
+        if not images:
+            raise ValueError("No pages found in PDF")
+        
+        logger.info(f"Found {len(images)} pages in PDF")
+        
+        # Convert all PIL images to numpy arrays
+        result = []
+        for i, pil_image in enumerate(images):
+            logger.info(f"Converting page {i+1}/{len(images)} to numpy array")
+            result.append(np.array(pil_image.convert('RGB')))
+        
+        return result
+        
+    except ImportError:
+        raise ValueError("pdf2image is required for PDF processing. Install with: pip install pdf2image")
+    except Exception as e:
+        raise ValueError(f"Could not convert PDF {pdf_path}: {e}")
+
 def save_image(image: np.ndarray, output_path: str, quality: int = 95):
     """
     Save image to file
@@ -70,7 +118,7 @@ def save_image(image: np.ndarray, output_path: str, quality: int = 95):
         
         if len(image.shape) == 2:
             # Grayscale
-            pil_image = Image.fromarray(image, mode='L')
+            pil_image = Image.fromarray(image, 'L')
         else:
             # RGB
             pil_image = Image.fromarray(image)

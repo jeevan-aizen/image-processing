@@ -153,43 +153,47 @@ class AIImageEnhancer:
         try:
             logger.info("Loading Real-ESRGAN model...")
             
-            # Use provided model path or default
-            model_path = self.config.realesrgan_model_path
-            if not model_path:
-                # Try common locations
-                possible_paths = [
-                    'RealESRGAN_x4plus.pth',
-                    './models/RealESRGAN_x4plus.pth',
-                    os.path.expanduser('~/.cache/realesrgan/RealESRGAN_x4plus.pth')
-                ]
-                
-                for path in possible_paths:
-                    if os.path.exists(path):
-                        model_path = path
+            # Use the correct model path
+            model_path = '/root/jeevan/advantix/RealESRGAN_x4plus.pth'
+            
+            # Alternative paths to try
+            alternative_paths = [
+                '/root/jeevan/ai-image-enhancer/models/RealESRGAN_x4plus.pth',
+                '/root/jeevan/ai-image-enhancer/RealESRGAN_x4plus.pth',
+                './models/RealESRGAN_x4plus.pth',
+                './RealESRGAN_x4plus.pth'
+            ]
+            
+            # Try to find the model file
+            if not os.path.exists(model_path):
+                for alt_path in alternative_paths:
+                    if os.path.exists(alt_path):
+                        model_path = alt_path
                         break
             
-            if not model_path or not os.path.exists(model_path):
-                logger.warning("Real-ESRGAN model not found. Download from: https://github.com/xinntao/Real-ESRGAN/releases")
+            if not os.path.exists(model_path):
+                logger.warning(f"Real-ESRGAN model not found at: {model_path}")
+                logger.warning("Download from: https://github.com/xinntao/Real-ESRGAN/releases")
                 return
             
             logger.info(f"Using Real-ESRGAN model: {model_path}")
             
-            # Initialize model
+            # Initialize model with correct parameters for RealESRGAN_x4plus
             model = RRDBNet(
                 num_in_ch=3, 
                 num_out_ch=3, 
                 num_feat=64, 
                 num_block=23, 
                 num_grow_ch=32, 
-                scale=self.config.upscale_factor
+                scale=4  # RealESRGAN_x4plus is fixed at 4x scale
             )
             
-            # Initialize RealESRGANer
+            # Initialize RealESRGANer with aggressive tiling for GPU-only processing
             self.realesrgan_upsampler = RealESRGANer(
                 scale=self.config.upscale_factor,
                 model_path=model_path,
                 model=model,
-                tile=self.config.realesrgan_tile_size,
+                tile=self.config.realesrgan_tile_size,  # Smaller tiles for better GPU memory management
                 tile_pad=self.config.realesrgan_tile_pad,
                 pre_pad=0,
                 half=self.torch.cuda.is_available() if self.torch else False,
@@ -313,7 +317,7 @@ class AIImageEnhancer:
             if len(image.shape) == 3:
                 pil_image = Image.fromarray(image)
             else:
-                pil_image = Image.fromarray(image, mode='L')
+                pil_image = Image.fromarray(image, 'L')
             
             # Calculate new size
             original_size = pil_image.size
@@ -604,30 +608,56 @@ class AIImageEnhancer:
 
     def _detect_text_regions(self, image: np.ndarray) -> np.ndarray:
         """
-        Detect text regions using gradient-based analysis
+        🔤 IMPROVED: Balanced text detection for poor quality documents
         """
         try:
-            # Calculate gradients
+            # Simple but effective dual-method text detection
+            
+            # Method 1: Enhanced gradient-based detection (sensitive to faint text)
             grad_x = cv2.Sobel(image, cv2.CV_64F, 1, 0, ksize=3)
             grad_y = cv2.Sobel(image, cv2.CV_64F, 0, 1, ksize=3)
-            
-            # Calculate gradient magnitude
             grad_magnitude = np.sqrt(grad_x**2 + grad_y**2)
             grad_magnitude = np.uint8(grad_magnitude)
             
-            # Threshold to get text regions
-            _, text_mask = cv2.threshold(grad_magnitude, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            # More sensitive threshold for faint text
+            threshold_value = cv2.threshold(grad_magnitude, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[0]
+            _, grad_mask = cv2.threshold(grad_magnitude, max(8, threshold_value * 0.7), 255, cv2.THRESH_BINARY)
             
-            # Morphological operations to connect text components
-            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-            text_mask = cv2.morphologyEx(text_mask, cv2.MORPH_CLOSE, kernel)
-            text_mask = cv2.morphologyEx(text_mask, cv2.MORPH_DILATE, kernel, iterations=2)
+            # Method 2: Adaptive threshold for local text detection
+            adaptive_mask = cv2.adaptiveThreshold(image, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 11, 2)
+            # Invert to get text regions (dark text on light background)
+            adaptive_mask = cv2.bitwise_not(adaptive_mask)
             
-            return text_mask
+            # Combine both methods
+            combined_mask = cv2.bitwise_or(grad_mask, adaptive_mask)
+            
+            # Gentle morphological operations to connect text
+            kernel_small = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+            combined_mask = cv2.morphologyEx(combined_mask, cv2.MORPH_CLOSE, kernel_small, iterations=1)
+            
+            # Light dilation to ensure we capture text areas
+            kernel_dilate = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (4, 4))
+            combined_mask = cv2.dilate(combined_mask, kernel_dilate, iterations=1)
+            
+            # Remove very small noise (but keep small text components)
+            num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(combined_mask, connectivity=8)
+            min_area = 25  # Smaller minimum area to preserve small text
+            filtered_mask = np.zeros_like(combined_mask)
+            for i in range(1, num_labels):  # Skip background (label 0)
+                if stats[i, cv2.CC_STAT_AREA] >= min_area:
+                    filtered_mask[labels == i] = 255
+            
+            return filtered_mask
             
         except Exception as e:
             logger.warning(f"Text region detection failed: {e}")
-            return np.zeros_like(image)
+            # Simple fallback
+            grad_x = cv2.Sobel(image, cv2.CV_64F, 1, 0, ksize=3)
+            grad_y = cv2.Sobel(image, cv2.CV_64F, 0, 1, ksize=3)
+            grad_magnitude = np.sqrt(grad_x**2 + grad_y**2)
+            grad_magnitude = np.uint8(grad_magnitude)
+            _, text_mask = cv2.threshold(grad_magnitude, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            return text_mask
 
     def _clean_background_regions(self, image: np.ndarray, background_mask: np.ndarray) -> np.ndarray:
         """
@@ -872,7 +902,7 @@ class AIImageEnhancer:
     
     def _apply_morphological_cleanup(self, images: List[np.ndarray]) -> List[np.ndarray]:
         """
-        Apply morphological operations for cleanup
+        Apply morphological operations for cleanup and text thickening
         
         Args:
             images: List of input images
@@ -880,18 +910,50 @@ class AIImageEnhancer:
         Returns:
             List of cleaned images
         """
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
         cleaned_images = []
         
-        for img in images:
-            try:
-                # Remove noise and fill gaps
-                opened = cv2.morphologyEx(img, cv2.MORPH_OPEN, kernel)
-                closed = cv2.morphologyEx(opened, cv2.MORPH_CLOSE, kernel)
-                cleaned_images.append(closed)
-            except Exception as e:
-                logger.warning(f"Morphological cleanup failed: {e}")
-                cleaned_images.append(img)
+        # Use different kernels based on gamma value (text boldness indicator)
+        if hasattr(self.config, 'gamma_value') and self.config.gamma_value >= 1.3:
+            # 🔤 GENTLE TEXT BOLDNESS MODE - Controlled text thickening
+            
+            # Conservative kernels for gentle text thickening
+            kernel_small = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
+            kernel_medium = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+            
+            for img in images:
+                try:
+                    # 💡 GENTLE TEXT THICKENING PIPELINE (that actually works)
+                    
+                    # 1. Light noise removal
+                    opened = cv2.morphologyEx(img, cv2.MORPH_OPEN, kernel_small)
+                    
+                    # 2. Gentle text thickening
+                    dilated = cv2.dilate(opened, kernel_medium, iterations=1)
+                    
+                    # 3. Fill small gaps in text
+                    closed = cv2.morphologyEx(dilated, cv2.MORPH_CLOSE, kernel_small)
+                    
+                    # 4. Final gentle dilation for text boldness
+                    final_result = cv2.dilate(closed, kernel_medium, iterations=1)
+                    
+                    cleaned_images.append(final_result)
+                    
+                except Exception as e:
+                    logger.warning(f"Gentle text thickening failed: {e}")
+                    cleaned_images.append(img)
+        else:
+            # Standard cleanup mode
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
+            
+            for img in images:
+                try:
+                    # Standard noise removal and gap filling
+                    opened = cv2.morphologyEx(img, cv2.MORPH_OPEN, kernel)
+                    closed = cv2.morphologyEx(opened, cv2.MORPH_CLOSE, kernel)
+                    cleaned_images.append(closed)
+                except Exception as e:
+                    logger.warning(f"Morphological cleanup failed: {e}")
+                    cleaned_images.append(img)
         
         return cleaned_images
     
@@ -1028,7 +1090,7 @@ class AIImageEnhancer:
         try:
             # Convert to PIL and save
             if len(enhanced_image.shape) == 2:
-                pil_image = Image.fromarray(enhanced_image, mode='L')
+                pil_image = Image.fromarray(enhanced_image, 'L')
             else:
                 pil_image = Image.fromarray(enhanced_image)
             
@@ -1476,4 +1538,108 @@ class PresetConfigs:
             bilateral_sigma_space=75.0,
             enable_binarization=False,  # Output single enhanced grayscale image
             binarization_methods=[BinarizationMethod.ADAPTIVE_GAUSSIAN],
+        )
+
+    @staticmethod
+    def scanned_document_balanced() -> EnhancementConfig:
+        """
+        🎯 BALANCED PRESET: Gentle enhancement without over-processing
+        
+        Perfect balance between enhancement and preservation:
+        - No AI upscaling to avoid artifacts
+        - Light contrast enhancement
+        - Gentle denoising
+        - Preserves original document quality
+        
+        Best for: Most scanned documents where you want visible improvement without over-processing
+        Output: Single enhanced image with balanced processing
+        """
+        return EnhancementConfig(
+            document_type=DocumentType.SCANNED_DOCUMENT,
+            upscale_method=UpscaleMethod.LANCZOS,  # Traditional upscaling, no AI
+            upscale_factor=1,  # No upscaling to preserve original quality
+            enable_denoising=True,
+            denoise_h=5,  # Light denoising
+            enable_contrast_enhancement=True,
+            clahe_clip_limit=1.5,  # Gentle contrast enhancement
+            enable_gamma_correction=False,
+            gamma_value=1.0,
+            enable_background_cleaning=True,
+            background_threshold_block_size=31,  # Large block size for gentle cleaning
+            background_threshold_c=8,  # Conservative threshold
+            enable_bilateral_filter=False,  # No bilateral filter to avoid over-smoothing
+            enable_binarization=False,  # Output single enhanced image
+            binarization_methods=[BinarizationMethod.ADAPTIVE_GAUSSIAN],
+        )
+
+    @staticmethod
+    def scanned_document_poor_quality() -> EnhancementConfig:
+        """
+        🔧 POOR QUALITY PRESET: Strong enhancement for very poor quality documents
+        
+        Aggressive enhancement without over-processing:
+        - Traditional upscaling (2x) for better readability
+        - Strong but controlled denoising
+        - Robust contrast enhancement
+        - Smart background cleaning
+        - Gamma correction for brightness balance
+        
+        Best for: Very poor quality PDFs, faded documents, low-resolution scans
+        Output: Significantly enhanced image with strong but controlled processing
+        """
+        return EnhancementConfig(
+            document_type=DocumentType.SCANNED_DOCUMENT,
+            upscale_method=UpscaleMethod.LANCZOS,  # Traditional upscaling to avoid AI artifacts
+            upscale_factor=2,  # 2x upscaling for better readability
+            enable_denoising=True,
+            denoise_h=10,  # Strong denoising for poor quality
+            enable_contrast_enhancement=True,
+            clahe_clip_limit=2.5,  # Strong but controlled contrast
+            enable_gamma_correction=True,
+            gamma_value=1.3,  # Gamma correction for brightness balance
+            enable_background_cleaning=True,
+            background_threshold_block_size=15,  # Smaller block size for aggressive cleaning
+            background_threshold_c=4,  # More aggressive threshold
+            enable_bilateral_filter=True,
+            bilateral_d=7,  # Edge-preserving smoothing
+            bilateral_sigma_color=50.0,  # Controlled color smoothing
+            bilateral_sigma_space=50.0,  # Controlled spatial smoothing
+            enable_binarization=False,  # Output single enhanced image
+            binarization_methods=[BinarizationMethod.ADAPTIVE_GAUSSIAN],
+        )
+
+    @staticmethod
+    def scanned_document_text_boldness() -> EnhancementConfig:
+        """
+        🔤 GENTLE TEXT BOLDNESS PRESET: Controlled text thickening for faint text
+        
+        💡 BALANCED text enhancement that actually works:
+        ✨ Gentle text detection with proper morphological operations
+        ✨ Conservative text thickening that preserves text structure
+        ✨ 2x upscaling for better readability without over-processing
+        ✨ Controlled contrast and gamma for text darkening
+        ✨ Smart binarization with careful morphological cleanup
+        
+        Best for: Documents with faint text that need gentle but effective enhancement
+        Output: Text becomes noticeably thicker and more readable without artifacts
+        """
+        return EnhancementConfig(
+            document_type=DocumentType.SCANNED_DOCUMENT,
+            upscale_method=UpscaleMethod.LANCZOS,  # Traditional upscaling for text clarity
+            upscale_factor=2,  # 2x upscaling for better readability
+            enable_denoising=True,
+            denoise_h=6,  # Moderate denoising to clean without destroying text
+            enable_contrast_enhancement=True,
+            clahe_clip_limit=2.8,  # Strong but controlled contrast
+            enable_gamma_correction=True,
+            gamma_value=1.3,  # Moderate gamma to darken text (triggers controlled thickening)
+            enable_background_cleaning=True,
+            background_threshold_block_size=15,  # Larger blocks for stable background detection
+            background_threshold_c=4,  # Moderate background cleaning
+            enable_bilateral_filter=False,  # Skip bilateral to preserve text sharpness
+            enable_binarization=True,  # Enable binarization for text thickening
+            binarization_methods=[
+                BinarizationMethod.ADAPTIVE_GAUSSIAN,  # Primary text enhancement
+                BinarizationMethod.OTSU                # Additional text boldness
+            ],
         ) 

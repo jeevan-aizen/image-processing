@@ -1,0 +1,19 @@
+# Ignore all PDF files
+*.pdf
+
+# Ignore PDF directories
+pdf_test_*/
+pdf_test_results*/
+pdf_test_poor_quality*/
+pdf_test_balanced*/
+pdf_test_edge_preserving*/
+pdf_test_minimal*/
+pdf_test_super_text_boldness*/
+pdf_test_text_boldness*/
+
+# Ignore venv
+venv/
+
+# Ignore temporary files
+__pycache__/
+*.pyc
